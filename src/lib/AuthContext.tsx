@@ -60,18 +60,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    let isMounted = true;
+    const authTimeout = setTimeout(() => {
+      if (isMounted) setLoading(false);
+    }, 5000);
+
     // Restore session on mount (handles OAuth redirect too)
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-      if (session?.access_token) fetchCredits(session.access_token);
-    });
+    supabase.auth.getSession()
+      .then(({ data: { session } }) => {
+        if (!isMounted) return;
+        clearTimeout(authTimeout);
+        setSession(session);
+        setUser(session?.user ?? null);
+        setLoading(false);
+        if (session?.access_token) fetchCredits(session.access_token);
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        clearTimeout(authTimeout);
+        setLoading(false);
+      });
 
     // Subscribe to auth state changes
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
+      clearTimeout(authTimeout);
       setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
@@ -79,7 +94,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       else setCredits(null);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      isMounted = false;
+      clearTimeout(authTimeout);
+      subscription.unsubscribe();
+    };
   }, []);
 
   const signInWithProvider = async (provider: OAuthProvider) => {
